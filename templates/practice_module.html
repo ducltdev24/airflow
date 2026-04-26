@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Practice Module</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css" />
+  <style>
+    body { background: radial-gradient(circle at 15% 10%, #0f172a, #111827 45%, #1e1b4b); }
+    .flip-wrap { perspective: 1200px; }
+    .flip-inner { transform-style: preserve-3d; transition: transform .6s ease; }
+    .is-flipped .flip-inner { transform: rotateY(180deg); }
+    .face { backface-visibility: hidden; }
+    .back { transform: rotateY(180deg); }
+    .shake { animation: shake 0.4s ease-in-out; }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-6px); }
+      40% { transform: translateX(6px); }
+      60% { transform: translateX(-4px); }
+      80% { transform: translateX(4px); }
+    }
+  </style>
+</head>
+<body class="min-h-full text-slate-100">
+  <div class="mx-auto max-w-5xl p-4 lg:p-6">
+    <div class="mb-4 flex items-center justify-between">
+      <h1 class="text-2xl font-bold">Interactive Flashcards & Practice</h1>
+      <a href="/" class="rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold">Back Dashboard</a>
+    </div>
+
+    {% if error %}
+      <div class="rounded-2xl bg-red-500/20 p-4">{{ error }}</div>
+    {% elif practice %}
+      <div class="mb-4">
+        <div class="mb-1 flex justify-between text-sm">
+          <span>Session Progress</span>
+          <span id="progressText">1 / {{ practice.meta.total_questions }}</span>
+        </div>
+        <div class="h-2 rounded-full bg-slate-700">
+          <div id="progressBar" class="h-2 w-[20%] rounded-full bg-gradient-to-r from-cyan-400 to-fuchsia-500"></div>
+        </div>
+      </div>
+
+      <section id="flashCard" class="flip-wrap mb-6">
+        <div class="flip-inner relative h-[420px]">
+          <div class="face absolute inset-0 rounded-3xl border border-white/20 bg-slate-900/70 p-6 shadow-2xl">
+            <div class="mb-4 flex items-center justify-between">
+              <h2 class="text-3xl font-extrabold">{{ practice.flashcard.word }}</h2>
+              <button id="ttsBtn" class="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-semibold">Audio</button>
+            </div>
+            <p class="text-sm text-slate-300">{{ practice.flashcard.phonetic }}</p>
+            <div class="mt-4">
+              <img src="{{ practice.flashcard.image_url }}" alt="word image" class="h-56 w-full rounded-2xl object-cover" />
+            </div>
+            <div class="mt-4 flex gap-2">
+              <button id="flipBtn" class="rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold">Flip Card</button>
+              <button id="rememberedBtn" class="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold">Remembered</button>
+              <button id="reviewBtn" class="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold">Need Review</button>
+            </div>
+          </div>
+          <div class="face back absolute inset-0 rounded-3xl border border-white/20 bg-slate-900/80 p-6 shadow-2xl">
+            <h3 class="text-xl font-bold">Definition</h3>
+            <p class="mt-2 text-slate-200">{{ practice.flashcard.definition }}</p>
+            <h4 class="mt-4 font-semibold">3 Examples</h4>
+            <ul class="mt-2 space-y-2 text-sm text-slate-300">
+              {% for sentence in practice.flashcard.examples %}
+                <li>• {{ sentence | replace(practice.flashcard.word, "<mark class='rounded bg-fuchsia-500/50 px-1 text-white'>" ~ practice.flashcard.word ~ "</mark>") | safe }}</li>
+              {% endfor %}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="exerciseCard" class="rounded-3xl border border-white/20 bg-slate-900/70 p-6 shadow-xl animate__animated animate__fadeInUp">
+        <p class="mb-2 text-xs uppercase tracking-widest text-cyan-300">{{ practice.question.type }}</p>
+        <h3 class="mb-4 text-lg font-semibold">{{ practice.question.prompt }}</h3>
+
+        <div id="mcContainer" class="{% if practice.question.type != 'multiple_choice' and practice.question.type != 'synonym_match' %}hidden{% endif %} space-y-2">
+          {% for choice in practice.question.choices %}
+            <button class="choice-btn w-full rounded-xl bg-slate-800 px-4 py-3 text-left text-sm hover:bg-slate-700">{{ choice }}</button>
+          {% endfor %}
+        </div>
+
+        <div id="fillContainer" class="{% if practice.question.type != 'fill_blank' %}hidden{% endif %}">
+          <input id="fillInput" type="text" class="w-full rounded-xl bg-slate-800 px-4 py-3 text-sm" placeholder="Type your answer..." />
+          <button id="fillSubmit" class="mt-3 rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold">Submit</button>
+        </div>
+
+        <div id="feedback" class="mt-4 hidden rounded-2xl px-4 py-3 text-sm"></div>
+      </section>
+    {% endif %}
+  </div>
+
+  {% if practice %}
+  <script>
+    const flashCard = document.getElementById("flashCard");
+    const flipBtn = document.getElementById("flipBtn");
+    const ttsBtn = document.getElementById("ttsBtn");
+    const rememberedBtn = document.getElementById("rememberedBtn");
+    const reviewBtn = document.getElementById("reviewBtn");
+    const feedback = document.getElementById("feedback");
+    const wordId = {{ practice.flashcard.id }};
+    const correctAnswer = {{ practice.question.correct_answer|tojson }};
+    const questionType = {{ practice.question.type|tojson }};
+    const explanation = {{ practice.question.explanation|tojson }};
+    let sessionStep = 1;
+    const totalQuestions = {{ practice.meta.total_questions }};
+
+    function updateMiniProgress() {
+      const pct = Math.min(100, Math.floor((sessionStep / totalQuestions) * 100));
+      document.getElementById("progressText").textContent = `${sessionStep} / ${totalQuestions}`;
+      document.getElementById("progressBar").style.width = `${pct}%`;
+    }
+
+    flipBtn?.addEventListener("click", () => flashCard.classList.toggle("is-flipped"));
+    ttsBtn?.addEventListener("click", () => {
+      const u = new SpeechSynthesisUtterance({{ practice.flashcard.word|tojson }});
+      u.lang = "en-US";
+      speechSynthesis.speak(u);
+    });
+
+    async function submitResult(answerValue, forcedCorrect = null) {
+      const isCorrect = forcedCorrect === null ? (answerValue.toLowerCase().trim() === String(correctAnswer).toLowerCase().trim()) : forcedCorrect;
+      const res = await fetch("/submit-answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          word_id: wordId,
+          answer: answerValue,
+          correct_answer: correctAnswer,
+          question_type: questionType,
+          explanation: explanation,
+        }),
+      });
+      const data = await res.json();
+      feedback.classList.remove("hidden", "bg-emerald-500/20", "bg-rose-500/20");
+      if (data.is_correct && isCorrect) {
+        feedback.classList.add("bg-emerald-500/20");
+        feedback.textContent = data.feedback + " +EXP earned!";
+      } else {
+        feedback.classList.add("bg-rose-500/20", "shake");
+        feedback.textContent = data.feedback;
+        setTimeout(() => feedback.classList.remove("shake"), 500);
+      }
+      sessionStep += 1;
+      updateMiniProgress();
+    }
+
+    rememberedBtn?.addEventListener("click", () => submitResult("remembered", true));
+    reviewBtn?.addEventListener("click", () => submitResult("review", false));
+
+    document.querySelectorAll(".choice-btn").forEach((btn) => {
+      btn.addEventListener("click", () => submitResult(btn.textContent || ""));
+    });
+    document.getElementById("fillSubmit")?.addEventListener("click", () => {
+      const v = (document.getElementById("fillInput").value || "");
+      submitResult(v);
+    });
+    updateMiniProgress();
+  </script>
+  {% endif %}
+</body>
+</html>
